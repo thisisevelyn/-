@@ -52,6 +52,15 @@ main{max-width:820px; margin:0 auto; padding:14px 14px 90px;}
 }
 .chip.active{background:var(--accent); color:#fff; border-color:var(--accent);}
 .summary{font-size:13px; color:var(--ink-soft); margin:0 2px 10px; letter-spacing:1px;}
+.catSelect{
+  width:100%; padding:10px 14px; border:1px solid var(--line); border-radius:10px;
+  background:var(--card); font-family:inherit; font-size:15px; color:var(--ink);
+  margin-bottom:12px; outline:none; cursor:pointer; letter-spacing:1px;
+  box-shadow:var(--shadow); appearance:none; -webkit-appearance:none;
+  background-image:url("data:image/svg+xml;charset=utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' stroke='%239c5a32' stroke-width='2' fill='none'/%3E%3C/svg%3E");
+  background-repeat:no-repeat; background-position:right 14px center;
+}
+.catSelect:focus{border-color:var(--accent-soft);}
 .bookGrid{display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:12px;}
 .bookCard{
   background:var(--card); border:1px solid var(--line); border-radius:10px; box-shadow:var(--shadow);
@@ -204,6 +213,7 @@ const LS_KEY='xixi_library_v1';
 const DEFAULT_CATS=['文學小說','散文隨筆','歷史','哲學思想','心理成長','商業理財','科普','藝術設計','其他'];
 let data=loadLocal();
 let editingBookId=null, currentBookId=null, currentSubTab='thoughts', catFilter='全部', formRating=0;
+let entryCatFilter='全部';
 let clientStamp=0;
 
 function loadLocal(){
@@ -443,16 +453,25 @@ function delEntry(kind,id){
 }
 
 /* ================= 語錄 / 詞語 總覽 ================= */
+function catDropdown(){
+  return `<select class="catSelect" onchange="entryCatFilter=this.value;renderView()">`+
+    ['全部',...data.categories].map(c=>
+      `<option value="${esc(c)}" ${entryCatFilter===c?'selected':''}>${c==='全部'?'📂 全部分類':'📂 '+esc(c)}</option>`).join('')+
+    `</select>`;
+}
 function renderAllQuotes(){
   const q=query();
   let items=[];
-  data.books.forEach(b=>(b.quotes||[]).forEach(t=>{
-    if(!q||t.text.toLowerCase().includes(q)||b.title.toLowerCase().includes(q))
-      items.push({...t,book:b.title,bid:b.id});
-  }));
+  data.books.forEach(b=>{
+    if(entryCatFilter!=='全部'&&b.category!==entryCatFilter)return;
+    (b.quotes||[]).forEach(t=>{
+      if(!q||t.text.toLowerCase().includes(q)||b.title.toLowerCase().includes(q))
+        items.push({...t,book:b.title,bid:b.id});
+    });
+  });
   items.reverse();
-  if(!items.length)return '<div class="empty">還沒有語錄<br>打開一本書開始收藏句子吧 ✒️</div>';
-  return `<div class="summary">共 ${items.length} 則語錄</div><div class="itemList">`+items.map(t=>`
+  if(!items.length)return catDropdown()+`<div class="empty">${entryCatFilter==='全部'?'還沒有語錄<br>打開一本書開始收藏句子吧 ✒️':'「'+esc(entryCatFilter)+'」分類還沒有語錄'}</div>`;
+  return catDropdown()+`<div class="summary">共 ${items.length} 則語錄${entryCatFilter!=='全部'?'・'+esc(entryCatFilter):''}</div><div class="itemList">`+items.map(t=>`
     <div class="item" onclick="openDetail('${t.bid}');currentSubTab='quotes';renderDetail()" style="cursor:pointer">
       <div class="txt"><span class="qmark">「</span>${esc(t.text)}<span class="qmark">」</span></div>
       <div class="src">——《${esc(t.book)}》${t.page?'・P.'+esc(t.page):''}・${t.date}</div>
@@ -461,13 +480,16 @@ function renderAllQuotes(){
 function renderAllWords(){
   const q=query();
   let items=[];
-  data.books.forEach(b=>(b.words||[]).forEach(t=>{
-    if(!q||t.word.toLowerCase().includes(q)||(t.meaning||'').toLowerCase().includes(q))
-      items.push({...t,book:b.title,bid:b.id});
-  }));
+  data.books.forEach(b=>{
+    if(entryCatFilter!=='全部'&&b.category!==entryCatFilter)return;
+    (b.words||[]).forEach(t=>{
+      if(!q||t.word.toLowerCase().includes(q)||(t.meaning||'').toLowerCase().includes(q))
+        items.push({...t,book:b.title,bid:b.id});
+    });
+  });
   items.reverse();
-  if(!items.length)return '<div class="empty">詞語庫還空著<br>遇到好詞就收進來吧 🖋️</div>';
-  return `<div class="summary">共 ${items.length} 個詞語</div><div class="itemList">`+items.map(t=>`
+  if(!items.length)return catDropdown()+`<div class="empty">${entryCatFilter==='全部'?'詞語庫還空著<br>遇到好詞就收進來吧 🖋️':'「'+esc(entryCatFilter)+'」分類還沒有詞語'}</div>`;
+  return catDropdown()+`<div class="summary">共 ${items.length} 個詞語${entryCatFilter!=='全部'?'・'+esc(entryCatFilter):''}</div><div class="itemList">`+items.map(t=>`
     <div class="item" onclick="openDetail('${t.bid}');currentSubTab='words';renderDetail()" style="cursor:pointer">
       <div class="word">${esc(t.word)}</div>
       <div class="txt">${esc(t.meaning)}</div>
