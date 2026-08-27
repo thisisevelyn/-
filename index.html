@@ -234,45 +234,84 @@ function save(){
   pushRemote();
 }
 
-/* ================= 雲端同步 (Firebase) ================= */
-let fbRef=null;
-function fbConfigured(){return !!(localStorage.getItem('xixi_fb_config')&&localStorage.getItem('xixi_fb_libid'));}
-function initFirebase(){
+/* ================= 雲端同步 (Firebase + Google 登入) ================= */
+let fbRef=null, fbReady=false, currentUser=null;
+function fbConfigured(){return !!localStorage.getItem('xixi_fb_config');}
+function loadScript(src){
+  return new Promise((ok,bad)=>{
+    const s=document.createElement('script'); s.src=src; s.onload=ok; s.onerror=bad;
+    document.head.appendChild(s);
+  });
+}
+async function initFirebase(){
   if(!fbConfigured())return;
-  const cfg=JSON.parse(localStorage.getItem('xixi_fb_config'));
-  const libId=localStorage.getItem('xixi_fb_libid');
-  const s1=document.createElement('script');
-  s1.src='https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js';
-  s1.onload=()=>{
-    const s2=document.createElement('script');
-    s2.src='https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js';
-    s2.onload=()=>{
-      try{
-        firebase.initializeApp(cfg);
-        fbRef=firebase.database().ref('libraries/'+libId);
-        fbRef.on('value',snap=>{
-          const remote=snap.val();
-          document.getElementById('syncDot').classList.add('on');
-          if(!remote)return pushRemote();
-          const rT=(remote.meta&&remote.meta.updatedAt)||0;
-          const lT=(data.meta&&data.meta.updatedAt)||0;
-          if(rT>lT && rT!==clientStamp){
-            data=remote;
-            if(!data.books)data.books=[];
-            if(!data.categories)data.categories=DEFAULT_CATS.slice();
-            localStorage.setItem(LS_KEY,JSON.stringify(data));
-            renderView();
-            toast('已從雲端同步');
-          }
-        },err=>{toast('雲端連線失敗，請檢查設定');});
-      }catch(e){toast('Firebase 設定有誤');}
-    };
-    document.head.appendChild(s2);
-  };
-  document.head.appendChild(s1);
+  let cfg;
+  try{cfg=JSON.parse(localStorage.getItem('xixi_fb_config'));}
+  catch(e){return toast('Firebase 設定不是有效的 JSON');}
+  const V='https://www.gstatic.com/firebasejs/9.23.0/';
+  try{
+    await loadScript(V+'firebase-app-compat.js');
+    await loadScript(V+'firebase-auth-compat.js');
+    await loadScript(V+'firebase-database-compat.js');
+    firebase.initializeApp(cfg);
+    fbReady=true;
+    firebase.auth().onAuthStateChanged(u=>{
+      currentUser=u;
+      if(u)attachRef(u.uid); else detachRef();
+      setDot(!!u);
+      if(currentView==='settings')renderView();
+    });
+    // 處理 redirect 登入回來的結果
+    firebase.auth().getRedirectResult().catch(e=>{
+      if(e&&e.code)toast('登入失敗：'+e.code);
+    });
+  }catch(e){toast('無法載入 Firebase，請檢查網路');}
+}
+function setDot(on){
+  const d=document.getElementById('syncDot');
+  d.classList.toggle('on',!!on);
+  d.title=on?('已同步：'+(currentUser?currentUser.email:'')):'未連線';
+}
+function attachRef(uid){
+  detachRef();
+  fbRef=firebase.database().ref('users/'+uid);
+  fbRef.on('value',snap=>{
+    const remote=snap.val();
+    setDot(true);
+    if(!remote)return pushRemote();
+    const rT=(remote.meta&&remote.meta.updatedAt)||0;
+    const lT=(data.meta&&data.meta.updatedAt)||0;
+    if(rT>lT && rT!==clientStamp){
+      data=remote;
+      if(!data.books)data.books=[];
+      if(!data.categories)data.categories=DEFAULT_CATS.slice();
+      localStorage.setItem(LS_KEY,JSON.stringify(data));
+      renderView();
+      toast('已從雲端同步');
+    }
+  },err=>{setDot(false);toast('雲端讀取被拒，請檢查安全規則');});
+}
+function detachRef(){
+  if(fbRef){try{fbRef.off();}catch(e){}}
+  fbRef=null;
 }
 function pushRemote(){
-  if(fbRef){fbRef.set(data).catch(()=>{});}
+  if(fbRef&&currentUser){fbRef.set(data).catch(()=>toast('雲端寫入失敗'));}
+}
+function googleLogin(){
+  if(!fbReady)return toast('請先儲存 Firebase 設定');
+  const p=new firebase.auth.GoogleAuthProvider();
+  firebase.auth().signInWithPopup(p).catch(e=>{
+    if(e.code==='auth/popup-blocked'||e.code==='auth/operation-not-supported-in-this-environment'||e.code==='auth/popup-closed-by-user'){
+      firebase.auth().signInWithRedirect(p);
+    }else if(e.code==='auth/unauthorized-domain'){
+      toast('此網域未授權，請到 Firebase 驗證設定加入網域');
+    }else toast('登入失敗：'+e.code);
+  });
+}
+function googleLogout(){
+  if(!fbReady)return;
+  firebase.auth().signOut().then(()=>toast('已登出（本機資料保留）'));
 }
 
 /* ================= 視圖切換 ================= */
@@ -520,16 +559,27 @@ function renderSettings(){
     <input type="file" id="importFile" accept=".json" style="display:none" onchange="importData(this)">
   </div>
   <div class="settingBox">
-    <h3>☁️ 雲端自動同步 ${fbOn?'<span style="color:#5f9c5f;font-size:13px">（已啟用）</span>':'<span style="color:#b8ab95;font-size:13px">（未啟用）</span>'}</h3>
-    <p>設定後，電腦與手機的紀錄會自動保持一致。詳細步驟請看資料夾中的「使用說明」。</p>
-    <label style="font-size:13px;color:var(--ink-soft)">Firebase 設定（貼上 firebaseConfig 的 JSON）</label>
-    <textarea id="fbCfg" style="width:100%;min-height:90px;margin-top:4px;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--card);font-family:monospace;font-size:12px" placeholder='{"apiKey":"...","databaseURL":"...", ...}'>${esc(localStorage.getItem('xixi_fb_config')||'')}</textarea>
-    <label style="font-size:13px;color:var(--ink-soft);display:block;margin-top:8px">書庫代碼（自訂一串別人猜不到的英數字，兩台裝置填一樣的）</label>
-    <input type="text" id="fbLib" value="${esc(localStorage.getItem('xixi_fb_libid')||'')}" style="width:100%;margin-top:4px;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--card);font-family:monospace;font-size:13px">
-    <div class="btnRow" style="margin-top:12px">
-      <button class="btn primary" onclick="saveFb()">儲存並連線</button>
-      ${fbOn?'<button class="btn danger" onclick="clearFb()">停用同步</button>':''}
-    </div>
+    <h3>☁️ 雲端自動同步 ${currentUser?'<span style="color:#5f9c5f;font-size:13px">（同步中）</span>':(fbOn?'<span style="color:#c98d5f;font-size:13px">（待登入）</span>':'<span style="color:#b8ab95;font-size:13px">（未啟用）</span>')}</h3>
+    <p>用 Google 帳號登入，資料只有你自己讀得到。電腦與手機登入同一個帳號就會自動同步。</p>
+    ${currentUser?`
+      <div style="background:#f2ece0;border-radius:8px;padding:12px;margin:10px 0">
+        <div style="font-size:14px">已登入：<b>${esc(currentUser.email||currentUser.displayName||'')}</b></div>
+        <div class="hint" style="margin-top:4px">資料存放位置：users/${esc(currentUser.uid.slice(0,8))}⋯</div>
+      </div>
+      <div class="btnRow"><button class="btn" onclick="googleLogout()">登出</button></div>`
+    :`
+      <div class="btnRow" style="margin-bottom:6px">
+        <button class="btn primary" onclick="googleLogin()">🔑 使用 Google 登入</button>
+      </div>
+      <p class="hint">※ 需透過網址（GitHub Pages）開啟才能登入；直接雙擊本機檔案無法使用 Google 登入。</p>`}
+    <details style="margin-top:14px">
+      <summary style="cursor:pointer;font-size:13px;color:var(--ink-soft)">Firebase 設定（已填好，通常不用再動）</summary>
+      <textarea id="fbCfg" style="width:100%;min-height:90px;margin-top:8px;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--card);font-family:monospace;font-size:12px" placeholder='{"apiKey":"...","databaseURL":"...", ...}'>${esc(localStorage.getItem('xixi_fb_config')||'')}</textarea>
+      <div class="btnRow" style="margin-top:10px">
+        <button class="btn primary" onclick="saveFb()">儲存並連線</button>
+        ${fbOn?'<button class="btn danger" onclick="clearFb()">清除設定</button>':''}
+      </div>
+    </details>
   </div>
   <p class="hint" style="text-align:center">西西小書庫・你的閱讀，值得被好好記下</p>`;
 }
@@ -565,16 +615,15 @@ function importData(input){
 }
 function saveFb(){
   const cfg=document.getElementById('fbCfg').value.trim();
-  const lib=document.getElementById('fbLib').value.trim();
-  if(!cfg||!lib)return toast('請填寫設定與書庫代碼');
-  try{JSON.parse(cfg);}catch(e){return toast('Firebase 設定不是有效的 JSON');}
+  if(!cfg)return toast('請貼上 Firebase 設定');
+  let o; try{o=JSON.parse(cfg);}catch(e){return toast('Firebase 設定不是有效的 JSON');}
+  if(!o.databaseURL)return toast('設定裡缺少 databaseURL');
   localStorage.setItem('xixi_fb_config',cfg);
-  localStorage.setItem('xixi_fb_libid',lib);
   toast('已儲存，重新載入中⋯');
   setTimeout(()=>location.reload(),800);
 }
 function clearFb(){
-  if(!confirm('停用雲端同步？（本機資料保留）'))return;
+  if(!confirm('清除雲端設定？（本機資料保留）'))return;
   localStorage.removeItem('xixi_fb_config');
   localStorage.removeItem('xixi_fb_libid');
   location.reload();
