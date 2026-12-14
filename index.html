@@ -550,6 +550,12 @@ function renderSettings(){
     </div>
   </div>
   <div class="settingBox">
+    <h3>📥 匯入詞語（合併）</h3>
+    <p>貼上 Claude 整理好的詞語內容，會合併進指定書籍，不會覆蓋現有紀錄，重複的單字自動略過。</p>
+    <textarea id="wordImport" style="width:100%;min-height:90px;margin-top:8px;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--card);font-family:monospace;font-size:12px" placeholder='{"book":"書名","words":[{"word":"...","meaning":"..."}]}'></textarea>
+    <div class="btnRow" style="margin-top:8px"><button class="btn primary" onclick="importWords()">合併匯入</button></div>
+  </div>
+  <div class="settingBox">
     <h3>💾 備份與還原</h3>
     <p>把所有紀錄匯出成一個檔案保存，或在另一台裝置匯入。</p>
     <div class="btnRow" style="margin-top:8px">
@@ -612,6 +618,30 @@ function importData(input){
     }catch(e){toast('檔案格式不正確');}
   };
   r.readAsText(f); input.value='';
+}
+function importWords(){
+  try{
+    const d=JSON.parse(document.getElementById('wordImport').value.trim());
+    const title=(d.book||'').trim();
+    if(!title||!Array.isArray(d.words))throw 0;
+    let b=data.books.find(x=>x.title===title);
+    if(!b){
+      b={id:uid(),createdAt:Date.now(),thoughts:[],quotes:[],words:[],title,author:d.author||'',category:d.category||data.categories[0]||'其他',status:1,rating:0,note:''};
+      data.books.push(b);
+    }
+    b.words=b.words||[];
+    const have=new Set(b.words.map(w=>w.word.toLowerCase()));
+    let n=0;
+    d.words.forEach(w=>{
+      const word=(w.word||'').trim();
+      if(!word||have.has(word.toLowerCase()))return;
+      b.words.push({id:uid(),word,meaning:(w.meaning||'').trim(),date:today()});
+      have.add(word.toLowerCase());n++;
+    });
+    save();renderView();
+    document.getElementById('wordImport').value='';
+    toast('已加入 '+n+' 個詞語');
+  }catch(e){toast('格式不正確，請貼上完整內容');}
 }
 function saveFb(){
   const cfg=document.getElementById('fbCfg').value.trim();
